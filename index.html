@@ -1,0 +1,214 @@
+<!doctype html>
+<html lang="th"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#1d2433">
+<link rel="manifest" href="manifest.webmanifest">
+<title>อ่าน LOT / EXP</title>
+<style>
+:root{--bg:#f3f5f8;--card:#fff;--ink:#1d2433;--line:#d5dae3;--ok:#177a3c;--bad:#c0262d;--warn:#b45309;--pri:#2563eb}
+*{box-sizing:border-box}body{margin:0;font-family:Tahoma,"Noto Sans Thai",sans-serif;background:var(--bg);color:var(--ink);font-size:17px}
+header{background:var(--ink);color:#fff;padding:10px 14px;display:flex;justify-content:space-between;align-items:center;position:sticky;top:0;z-index:5}
+header b{font-size:18px}main{padding:10px 12px 90px;max-width:640px;margin:0 auto}
+.card{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:12px;margin:10px 0}
+button{font-size:17px;padding:12px 16px;border-radius:10px;border:1px solid #889;background:#eef1f5;color:var(--ink)}
+button.pri{background:var(--pri);color:#fff;border-color:var(--pri)}button.ok{background:var(--ok);color:#fff;border-color:var(--ok)}button.bad{background:#fff;color:var(--bad);border-color:var(--bad)}
+button:disabled{opacity:.5}
+textarea,input[type=text]{width:100%;font-size:19px;padding:10px;border:2px solid var(--line);border-radius:10px;font-family:inherit}
+input.f{font-size:22px;font-weight:bold;letter-spacing:.5px}input.act{border-color:var(--pri);background:#eef4ff}
+.row{display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin:8px 0}.row>*{flex:1}
+.hint{font-size:14px;color:#5b6475}.small{font-size:14px}
+.name{font-size:20px;font-weight:bold;line-height:1.3}
+.prog{height:8px;background:#dfe4ec;border-radius:6px;overflow:hidden}.prog>i{display:block;height:100%;background:var(--ok)}
+#cam{width:100%;max-height:44vh;background:#000;border-radius:10px;object-fit:cover}
+#shot{width:100%;border-radius:10px;display:none;touch-action:pinch-zoom}
+.chips{display:flex;flex-wrap:wrap;gap:6px;margin:8px 0}.chip{padding:8px 12px;border-radius:18px;background:#e9efff;border:1px solid #b7c8f5;font-size:18px;font-weight:bold}
+.chip:active{background:#bcd0ff}
+.iso{font-size:14px;color:var(--ok);min-height:18px}.iso.w{color:var(--warn)}
+.items{max-height:30vh;overflow:auto;border:1px solid var(--line);border-radius:10px}
+.items div{padding:8px 10px;border-bottom:1px solid var(--line);font-size:15px;display:flex;justify-content:space-between;gap:8px}
+.items div.cur{background:#eef4ff;font-weight:bold}.items div.done{color:var(--ok)}
+.foot{position:fixed;left:0;right:0;bottom:0;background:#fff;border-top:1px solid var(--line);padding:8px 12px;display:flex;gap:8px;z-index:6}.foot button{flex:1}
+.tag{font-size:13px;padding:2px 8px;border-radius:10px;background:#fde7c4;color:var(--warn)}
+</style></head><body>
+<header><b>อ่าน LOT / MFG / EXP</b><button id="menu" style="padding:6px 12px;font-size:15px">เมนู</button></header>
+<main>
+<section id="setup" class="card">
+ <b>1. วางรายการสินค้าในบิล</b>
+ <div class="hint">ในคอม หน้า "ช่วยรับสินค้า" กดปุ่ม "คัดลอกรายการไปแอปมือถือ" ส่งเข้ามือถือ (LINE ถึงตัวเอง) แล้ววางที่นี่ บรรทัดละ 1 รายการ: <code>ลำดับ | ชื่อสินค้า</code></div>
+ <textarea id="list" rows="6" placeholder="1 | HIRUDOID CR.10G&#10;2 | SOLUFEN 400 10x10'S"></textarea>
+ <div class="row"><button class="pri" id="start">เริ่มถ่ายทีละรายการ</button></div>
+ <div class="hint">ข้อมูลเก็บในมือถือเครื่องนี้เท่านั้น รูปไม่ถูกบันทึก ไม่ถูกส่งไปไหน (ตัวอ่านทำงานในเครื่อง)</div>
+</section>
+<section id="work" style="display:none">
+ <div class="card">
+  <div class="prog"><i id="pbar"></i></div>
+  <div class="hint" id="ptxt"></div>
+  <div class="name" id="iname"></div>
+  <video id="cam" playsinline muted style="display:none"></video>
+  <canvas id="shot"></canvas>
+  <div class="row"><button class="pri" id="snap">📷 ถ่ายรูป</button><button id="pick">เลือกรูปจากเครื่อง</button><button id="retake" style="display:none">ถ่ายใหม่</button></div>
+  <input id="file" type="file" accept="image/*" hidden>
+  <div class="hint" id="camhint"></div>
+  <div id="ocrst" class="hint"></div>
+  <div class="chips" id="chips"></div>
+ </div>
+ <div class="card">
+  <div class="hint">แตะช่องที่ต้องการ แล้วแตะข้อความที่อ่านได้ด้านบน หรือพิมพ์เอง</div>
+  <label>LOT</label><input type="text" id="lot" class="f" autocapitalize="characters" autocomplete="off">
+  <label>MFG วันผลิต</label><input type="text" id="mfg" class="f" inputmode="text" autocomplete="off" placeholder="เช่น 24/06/2025">
+  <div class="iso" id="mfgiso"></div>
+  <label>EXP วันหมดอายุ</label><input type="text" id="exp" class="f" autocomplete="off" placeholder="เช่น 24/06/2027 หรือ 270827">
+  <div class="iso" id="expiso"></div>
+  <div class="row"><button id="swap" class="small">⇄ สลับการตีความวันที่</button><label style="flex:1"><input type="checkbox" id="unsure"> ไม่แน่ใจ ให้ตรวจเทียบกล่อง</label></div>
+ </div>
+ <div class="card"><b>รายการ</b><div class="items" id="items"></div></div>
+</section>
+<section id="menuBox" class="card" style="display:none">
+ <b>เมนู</b>
+ <div class="row"><button id="copy" class="ok">คัดลอกตาราง</button><button id="share">ส่ง (LINE ฯลฯ)</button></div>
+ <textarea id="out" rows="8" readonly></textarea>
+ <div class="row"><button id="back">กลับไปถ่าย</button><button id="reset" class="bad">ล้างทั้งหมดเริ่มบิลใหม่</button></div>
+</section>
+</main>
+<div class="foot" id="foot" style="display:none"><button id="prev">◀ ก่อนหน้า</button><button id="skip">ข้าม</button><button id="next" class="ok">บันทึก & ถัดไป ▶</button></div>
+<script>
+const $=s=>document.querySelector(s);
+const KEY='lotapp.v1';
+let S={items:[],cur:0};
+try{const t=localStorage.getItem(KEY);if(t)S=JSON.parse(t)}catch{}
+const save=()=>{try{localStorage.setItem(KEY,JSON.stringify(S))}catch{}};
+
+// ---------- วันที่ ----------
+const pad=n=>String(n).padStart(2,'0');
+function valid(y,m,d){const t=new Date(y,m-1,d);return t.getFullYear()===y&&t.getMonth()===m-1&&t.getDate()===d}
+function fullYear(y){if(y>=2400)return y-543;if(y<100)return 2000+y;return y}
+function iso(y,m,d){return y+'-'+pad(m)+'-'+pad(d)}
+// คืนรายการการตีความที่เป็นไปได้ [{iso,label}] ตัวแรก = เดาที่น่าจะใช่ที่สุด
+function dateCands(raw,kind){
+  const s=String(raw||'').trim();if(!s)return[];
+  const out=[],add=(y,m,d,l)=>{y=fullYear(y);if(valid(y,m,d)){const v=iso(y,m,d);if(!out.some(o=>o.iso===v))out.push({iso:v,label:l})}};
+  let m;
+  if(m=s.match(/^(\d{4})[-\/.](\d{1,2})[-\/.](\d{1,2})$/)){add(+m[1],+m[2],+m[3],'ปี-เดือน-วัน');return out}
+  if(m=s.match(/^(\d{1,2})\s*[-\/.\s]\s*(\d{1,2})\s*[-\/.\s]\s*(\d{2}|\d{4})$/)){
+    add(+m[3],+m[2],+m[1],'วัน/เดือน/ปี');
+    if(m[3].length===2)add(+m[1],+m[2],+m[3],'ปี/เดือน/วัน');
+    return out}
+  if(m=s.match(/^(\d{1,2})\s*[-\/.]\s*(\d{4})$/)){ // เดือน/ปี ไม่มีวัน
+    const y=fullYear(+m[2]),mo=+m[1];if(mo>=1&&mo<=12){const d=kind==='exp'?new Date(y,mo,0).getDate():1;add(y,mo,d,'เดือน/ปี (ไม่มีวัน ใช้'+(kind==='exp'?'วันสุดท้าย':'วันที่ 1')+'ของเดือน)')}
+    return out}
+  if((m=s.match(/^(\d{2})(\d{2})$/))||(m=s.match(/^(\d{1,2})\s*[-\/.]\s*(\d{2})$/))){ // พิมพ์ย่อ 0628 หรือ 06/28 = เดือน/ปี
+    const mo=+m[1],y=fullYear(+m[2]);if(mo>=1&&mo<=12){const d=kind==='exp'?new Date(y,mo,0).getDate():1;add(y,mo,d,'เดือน/ปี (ไม่มีวัน ใช้'+(kind==='exp'?'วันสุดท้าย':'วันที่ 1')+'ของเดือน)')}
+    return out}
+  if(m=s.match(/^(\d{2})(\d{2})(\d{2})$/)){add(+m[1],+m[2],+m[3],'ปีเดือนวัน (YYMMDD)');add(+m[3],+m[2],+m[1],'วันเดือนปี (DDMMYY)');return out}
+  if(m=s.match(/^(\d{2})(\d{2})(\d{4})$/)){add(+m[3],+m[2],+m[1],'วันเดือนปี (DDMMYYYY)');return out}
+  return out}
+
+// ---------- รายการ ----------
+function parseList(t){
+  const items=[];let auto=0;
+  for(const line of t.split(/\n/)){
+    const l=line.trim();if(!l)continue;auto++;
+    let m=l.match(/^(\d+)\s*(?:[|\t,]|\.\s|\)\s)\s*(.+)$/);
+    items.push({no:m?+m[1]:auto,name:(m?m[2]:l).trim(),lot:'',mfg:'',exp:'',mi:0,ei:0,unsure:false,done:false});
+  }
+  return items}
+function it(){return S.items[S.cur]}
+function renderItems(){
+  const el=$('#items');el.innerHTML='';
+  S.items.forEach((x,i)=>{const d=document.createElement('div');d.className=(i===S.cur?'cur ':'')+(x.done?'done':'');
+    d.innerHTML='<span>'+x.no+'. '+esc(x.name).slice(0,40)+'</span><span>'+(x.done?(x.unsure?'⚠':'✓'):'')+'</span>';
+    d.onclick=()=>{go(i)};el.appendChild(d)})}
+const esc=s=>String(s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+function show(){
+  const x=it();if(!x)return;
+  $('#iname').textContent=x.no+'. '+x.name;
+  const nd=S.items.filter(i=>i.done).length;
+  $('#pbar').style.width=(100*nd/S.items.length)+'%';
+  $('#ptxt').textContent='รายการที่ '+(S.cur+1)+' จาก '+S.items.length+' · ทำแล้ว '+nd;
+  $('#lot').value=x.lot;$('#mfg').value=x.mfg;$('#exp').value=x.exp;$('#unsure').checked=x.unsure;
+  isoLines();clearShot();renderItems();
+}
+function isoLines(){
+  const x=it();
+  for(const k of['mfg','exp']){
+    const c=dateCands(x[k],k),el=$('#'+k+'iso'),i=x[k==='mfg'?'mi':'ei']%Math.max(1,c.length);
+    if(!x[k]){el.textContent='';el.className='iso'}
+    else if(!c.length){el.textContent='อ่านวันที่ไม่ออก';el.className='iso w'}
+    else{el.textContent='= '+c[i].iso+' ('+c[i].label+')'+(c.length>1?' · มีอีกแบบ กด ⇄':'');el.className='iso'+(c.length>1?' w':'')}
+  }
+  const m=chosen('mfg'),e=chosen('exp');
+  if(m&&e&&e<=m){$('#expiso').textContent+=' ⚠ วันหมดอายุไม่หลังวันผลิต';$('#expiso').className='iso w'}
+  else if(e){const lim=new Date();lim.setMonth(lim.getMonth()+6);const today=new Date().toISOString().slice(0,10);
+    if(e<today){$('#expiso').textContent+=' ⚠ หมดอายุแล้ว';$('#expiso').className='iso w'}
+    else if(e<lim.toISOString().slice(0,10)){$('#expiso').textContent+=' ⚠ เหลือน้อยกว่า 6 เดือน';$('#expiso').className='iso w'}}
+}
+function chosen(k){const x=it();const c=dateCands(x[k],k);if(!c.length)return'';return c[x[k==='mfg'?'mi':'ei']%c.length].iso}
+function commit(){const x=it();x.lot=$('#lot').value.trim().toUpperCase();x.mfg=$('#mfg').value.trim();x.exp=$('#exp').value.trim();x.unsure=$('#unsure').checked;save()}
+function go(i){commit();S.cur=Math.max(0,Math.min(S.items.length-1,i));save();show()}
+['lot','mfg','exp'].forEach(k=>{
+  $('#'+k).addEventListener('input',()=>{const x=it();x[k]=$('#'+k).value;if(k!=='lot'){x[k==='mfg'?'mi':'ei']=0;isoLines()}});
+  $('#'+k).addEventListener('focus',()=>{target=k;markAct()})});
+let target='lot';
+function markAct(){['lot','mfg','exp'].forEach(k=>$('#'+k).classList.toggle('act',k===target))}
+$('#swap').onclick=()=>{const x=it();for(const k of['mfg','exp']){if(dateCands(x[k],k).length>1)x[k==='mfg'?'mi':'ei']++}isoLines()};
+$('#next').onclick=()=>{const x=it();commit();x.done=!!(x.lot||x.mfg||x.exp);save();if(S.cur<S.items.length-1){S.cur++;save();show()}else{showMenu()}};
+$('#skip').onclick=()=>{commit();if(S.cur<S.items.length-1){S.cur++;save();show()}else showMenu()};
+$('#prev').onclick=()=>go(S.cur-1);
+
+// ---------- กล้อง ----------
+let stream=null;
+async function startCam(){
+  if(stream)return;
+  if(!navigator.mediaDevices||!navigator.mediaDevices.getUserMedia){$('#camhint').textContent='เปิดกล้องในหน้านี้ไม่ได้ (ต้องเปิดผ่านลิงก์ https) ใช้ปุ่ม "เลือกรูปจากเครื่อง" แทน';return}
+  try{stream=await navigator.mediaDevices.getUserMedia({video:{facingMode:{ideal:'environment'},width:{ideal:1920}},audio:false});
+    const v=$('#cam');v.srcObject=stream;v.style.display='block';await v.play();$('#camhint').textContent='ถ่ายใกล้เฉพาะจุดที่มีตัวเลข ไม่เอียง กล่องปั๊มนูนใช้ไฟฉายส่องเอียง'}
+  catch(e){$('#camhint').textContent='เปิดกล้องไม่ได้ ('+e.name+') อนุญาตกล้องให้เว็บนี้ หรือใช้ปุ่ม "เลือกรูปจากเครื่อง"'}
+}
+function clearShot(){const c=$('#shot');c.style.display='none';c.getContext('2d').clearRect(0,0,c.width,c.height);c.width=c.height=1;$('#chips').innerHTML='';$('#ocrst').textContent='';$('#retake').style.display='none';$('#snap').style.display='';if(stream)$('#cam').style.display='block'}
+function drawTo(src,w,h){const c=$('#shot'),max=1600,sc=Math.min(1,max/Math.max(w,h));c.width=Math.round(w*sc);c.height=Math.round(h*sc);c.getContext('2d').drawImage(src,0,0,c.width,c.height);c.style.display='block';$('#cam').style.display='none';$('#snap').style.display='none';$('#retake').style.display=''}
+$('#snap').onclick=async()=>{if(!stream){await startCam();return}const v=$('#cam');if(!v.videoWidth)return;drawTo(v,v.videoWidth,v.videoHeight);runOcr()};
+$('#retake').onclick=()=>clearShot();
+$('#pick').onclick=()=>$('#file').click();
+$('#file').onchange=async e=>{const f=e.target.files[0];e.target.value='';if(!f)return;const b=await createImageBitmap(f);drawTo(b,b.width,b.height);b.close&&b.close();runOcr()};
+
+// ---------- OCR (ในเครื่อง) ----------
+let tw=null,twLoading=null;
+function loadScript(src){return new Promise((ok,no)=>{const s=document.createElement('script');s.src=src;s.onload=ok;s.onerror=()=>no(new Error('โหลดตัวอ่านไม่ได้'));document.head.appendChild(s)})}
+async function ocrWorker(){
+  if(tw)return tw;if(twLoading)return twLoading;
+  twLoading=(async()=>{if(!window.Tesseract)await loadScript('https://cdn.jsdelivr.net/npm/tesseract.js@5.1.1/dist/tesseract.min.js');
+    const w=await Tesseract.createWorker('eng');await w.setParameters({tessedit_char_whitelist:'0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz/-.:',tessedit_pageseg_mode:'11'});tw=w;return w})();
+  return twLoading}
+function prep(){ // ขาวดำ + เพิ่มคอนทราสต์ ช่วยตัวพิมพ์จุด
+  const c=$('#shot'),o=document.createElement('canvas');o.width=c.width;o.height=c.height;const g=o.getContext('2d');g.filter='grayscale(1) contrast(1.6)';g.drawImage(c,0,0);return o}
+async function runOcr(){
+  if(window.__stubOcr){showChips(window.__stubOcr());return}
+  $('#ocrst').textContent='กำลังอ่านรูป… (ครั้งแรกโหลดตัวอ่านประมาณ 10–20 วินาที)';
+  try{const w=await ocrWorker();const r=await w.recognize(prep());
+    const toks=[...new Set((r.data.text||'').split(/[\s]+/).map(t=>t.replace(/^[^0-9A-Za-z]+|[^0-9A-Za-z]+$/g,'')).filter(t=>t.length>=2))];
+    showChips(toks)}
+  catch(e){$('#ocrst').textContent='อ่านรูปไม่ได้ ('+e.message+') พิมพ์เองได้เลย'}
+}
+function showChips(toks){
+  $('#ocrst').textContent=toks.length?'แตะข้อความที่ถูก เพื่อใส่ในช่องที่เลือก (ตัวอ่านอาจผิด ตรวจเทียบรูปทุกครั้ง)':'อ่านข้อความไม่ได้ พิมพ์เองได้เลย';
+  const el=$('#chips');el.innerHTML='';
+  toks.slice(0,40).forEach(t=>{const b=document.createElement('button');b.className='chip';b.textContent=t;b.onclick=()=>{const f=$('#'+target);f.value=t;f.dispatchEvent(new Event('input'));const order=['lot','mfg','exp'];target=order[Math.min(2,order.indexOf(target)+1)];markAct()};el.appendChild(b)})}
+
+// ---------- ส่งออก ----------
+function table(){
+  return S.items.filter(x=>x.done||x.lot||x.mfg||x.exp).map(x=>{
+    const m=dateCands(x.mfg,'mfg'),e=dateCands(x.exp,'exp');
+    const mi=m.length?m[x.mi%m.length].iso:'-',ei=e.length?e[x.ei%e.length].iso:'-';
+    const bad=(x.mfg&&!m.length)||(x.exp&&!e.length);
+    return [x.no,x.lot||'-',mi,ei,x.unsure||bad?'ต่ำ':'สูง'].join(' | ')}).join('\n')}
+function showMenu(){commit();$('#out').value=table();$('#menuBox').style.display='block';$('#work').style.display='none';$('#setup').style.display='none';$('#foot').style.display='none'}
+$('#menu').onclick=()=>{if($('#menuBox').style.display==='block')$('#back').click();else showMenu()};
+$('#back').onclick=()=>{$('#menuBox').style.display='none';if(S.items.length){$('#work').style.display='';$('#foot').style.display='flex';show()}else $('#setup').style.display=''};
+$('#copy').onclick=async()=>{try{await navigator.clipboard.writeText($('#out').value);$('#copy').textContent='คัดลอกแล้ว ✓'}catch{$('#out').select();document.execCommand('copy');$('#copy').textContent='คัดลอกแล้ว ✓'}};
+$('#share').onclick=async()=>{if(navigator.share){try{await navigator.share({text:$('#out').value})}catch{}}else $('#copy').click()};
+$('#reset').onclick=()=>{if(confirm('ล้างรายการและข้อมูลที่ถ่ายทั้งหมด?')){S={items:[],cur:0};save();location.reload()}};
+$('#start').onclick=()=>{const l=parseList($('#list').value);if(!l.length){alert('ยังไม่มีรายการ');return}S={items:l,cur:0};save();begin()};
+function begin(){$('#setup').style.display='none';$('#work').style.display='';$('#foot').style.display='flex';markAct();show();startCam()}
+if(S.items.length)begin();
+</script>
+</body></html>
