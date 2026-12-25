@@ -37,7 +37,7 @@ input.f{font-size:22px;font-weight:bold;letter-spacing:.5px}input.act{border-col
  <div class="hint">ในคอม หน้า "ช่วยรับสินค้า" กดปุ่ม "คัดลอกรายการไปแอปมือถือ" ส่งเข้ามือถือ (LINE ถึงตัวเอง) แล้ววางที่นี่ บรรทัดละ 1 รายการ: <code>ลำดับ | ชื่อสินค้า</code></div>
  <textarea id="list" rows="6" placeholder="1 | HIRUDOID CR.10G&#10;2 | SOLUFEN 400 10x10'S"></textarea>
  <div class="row"><button class="pri" id="start">เริ่มถ่ายทีละรายการ</button></div>
- <div class="hint">ข้อมูลเก็บในมือถือเครื่องนี้เท่านั้น รูปไม่ถูกบันทึก ไม่ถูกส่งไปไหน (ตัวอ่านทำงานในเครื่อง)</div>
+ <div class="hint">ข้อมูลเก็บในมือถือเครื่องนี้เท่านั้น แอปนี้ไม่เก็บรูปและไม่ส่งรูปไปไหน (แต่แอปกล้องของมือถืออาจเก็บรูปไว้ในแกลเลอรี ลบทิ้งได้) (ตัวอ่านทำงานในเครื่อง)</div>
 </section>
 <section id="work" style="display:none">
  <div class="card">
@@ -181,13 +181,14 @@ async function ocrWorker(){
   twLoading=(async()=>{if(!window.Tesseract)await loadScript('https://cdn.jsdelivr.net/npm/tesseract.js@5.1.1/dist/tesseract.min.js');
     const w=await Tesseract.createWorker('eng');await w.setParameters({tessedit_char_whitelist:'0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz/-.:',tessedit_pageseg_mode:'11'});tw=w;return w})();
   return twLoading}
+function otsu(c){const g=c.getContext('2d'),d=g.getImageData(0,0,c.width,c.height),h=new Array(256).fill(0);for(let i=0;i<d.data.length;i+=4)h[d.data[i]]++;const tot=c.width*c.height;let sum=0;for(let i=0;i<256;i++)sum+=i*h[i];let sb=0,wb=0,mx=0,th=128;for(let i=0;i<256;i++){wb+=h[i];if(!wb)continue;const wf=tot-wb;if(!wf)break;sb+=i*h[i];const mb=sb/wb,mf=(sum-sb)/wf,v=wb*wf*(mb-mf)*(mb-mf);if(v>mx){mx=v;th=i}}for(let i=0;i<d.data.length;i+=4){const v=d.data[i]>th?255:0;d.data[i]=d.data[i+1]=d.data[i+2]=v}g.putImageData(d,0,0);return c}
 function prep(inv){ // ขาวดำ + เพิ่มคอนทราสต์ ช่วยตัวพิมพ์จุด
   const c=$('#shot'),o=document.createElement('canvas');o.width=c.width;o.height=c.height;const g=o.getContext('2d');g.filter=(inv?'grayscale(1) invert(1) contrast(1.8)':'grayscale(1) contrast(1.6)');g.drawImage(c,0,0);return o}
 async function runOcr(){
   if(window.__stubOcr){showChips(window.__stubOcr(),window.__stubText?window.__stubText():'');return}
   $('#ocrst').textContent='กำลังอ่านรูป… (ครั้งแรกโหลดตัวอ่านประมาณ 10–20 วินาที)';
   try{const w=await ocrWorker();let text='';
-    for(const inv of [false,true]){const r=await w.recognize(prep(inv));text+='\n'+(r.data.text||'')}
+    for(const m of [0,1,2]){const cv=m===2?otsu(prep(false)):prep(m===1);const r=await w.recognize(cv);text+='\n'+(r.data.text||'')}
     const toks=[...new Set(text.split(/[\s]+/).map(t=>t.replace(/^[^0-9A-Za-z]+|[^0-9A-Za-z]+$/g,'')).filter(t=>t.length>=2))];
     showChips(toks,text)}
   catch(e){$('#ocrst').textContent='อ่านรูปไม่ได้ ('+e.message+') พิมพ์เองได้เลย'}
@@ -197,16 +198,19 @@ function findFields(text){
   const out=[],t=text.replace(/[|]/g,' ');
   const dre=/(?:(MFG|MFD|MFD\.|PROD|DOM|EXP|EXPD|BB|BBE|USE\s*BY)[\s.:;-]*)?(\d{1,2}[\/.\-]\d{1,2}[\/.\-]\d{2,4}|\d{1,2}[\/.\-]\d{4}|\d{6,8})/gi;
   let m;while((m=dre.exec(t))){const kw=m[1],v=m[2];if(!kw&&/^\d+$/.test(v))continue;out.push({k:kw?(/^(MF|PR|DO)/i.test(kw)?'mfg':'exp'):'',v})}
-  const lre=/(?:LOT|L0T|BATCH|B\.?\s?NO)[\s.:;#-]*([A-Z0-9][A-Z0-9-]{2,})/gi;
+  const lre=/(?:LOT|L0T|BATCH|B\.?\s?NO)(?:\s*N[O0]\.?)?[\s.:;#-]*([A-Z0-9][A-Z0-9-]{2,})/gi;
   while((m=lre.exec(t)))out.push({k:'lot',v:m[1]});
   const seen=new Set(),rank={lot:0,mfg:1,exp:2,'':3};out.sort((x,y)=>rank[x.k]-rank[y.k]);return out.filter(o=>{const key=o.k+'|'+o.v;if(seen.has(key))return false;seen.add(key);return true})}
+function rel0(toks){return toks.filter(t=>/\d/.test(t)&&t.length>=4&&t.length<=14&&/^[A-Za-z0-9\-\/.]+$/.test(t)&&!/^\d{1,3}$/.test(t))}
 function showChips(toks,text){
   const fl=findFields(text||toks.join(' '));
-  $('#ocrst').textContent=(toks.length||fl.length)?'แตะข้อความที่ถูก เพื่อใส่ในช่อง (ตัวอ่านอาจผิด ตรวจเทียบรูปทุกครั้ง)':'อ่านข้อความไม่ได้ ลองถ่ายใกล้ขึ้นแล้วแตะที่ตัวอักษรให้กล้องโฟกัส หรือพิมพ์เองได้เลย';
+  $('#ocrst').textContent=(rel0(toks).length||fl.length)?'แตะข้อความที่ถูก เพื่อใส่ในช่อง (ตัวอ่านอาจผิด ตรวจเทียบรูปทุกครั้ง)':'อ่านเลข LOT/วันที่ไม่ได้ ลองถ่ายใกล้ขึ้นให้ตัวเลขเต็มภาพ ไม่เอียง แล้วถ่ายใหม่ หรือพิมพ์เองได้เลย';
   const el=$('#chips');el.innerHTML='';
   const nm={lot:'LOT',mfg:'MFG',exp:'EXP'};
   fl.forEach(o=>{const b=document.createElement('button');b.className='chip';b.style.background='#e6f4ea';b.textContent='⭐ '+(o.k?nm[o.k]+' ':'')+o.v;b.onclick=()=>{const k=o.k||target,f=$('#'+k);f.value=o.v;f.dispatchEvent(new Event('input'));target=k;markAct()};el.appendChild(b)});
-  toks.slice(0,40).forEach(t=>{const b=document.createElement('button');b.className='chip';b.textContent=t;b.onclick=()=>{const f=$('#'+target);f.value=t;f.dispatchEvent(new Event('input'));const order=['lot','mfg','exp'];target=order[Math.min(2,order.indexOf(target)+1)];markAct()};el.appendChild(b)})}
+  const have=new Set(fl.map(o=>o.v));
+  const rel=toks.filter(t=>!have.has(t)&&/\d/.test(t)&&t.length>=4&&t.length<=14&&/^[A-Za-z0-9\-\/.]+$/.test(t)&&!/^\d{1,3}$/.test(t)).slice(0,8);
+  rel.forEach(t=>{const b=document.createElement('button');b.className='chip';b.textContent=t;b.onclick=()=>{const f=$('#'+target);f.value=t;f.dispatchEvent(new Event('input'));const order=['lot','mfg','exp'];target=order[Math.min(2,order.indexOf(target)+1)];markAct()};el.appendChild(b)})}
 
 // ---------- ส่งออก ----------
 function table(){
