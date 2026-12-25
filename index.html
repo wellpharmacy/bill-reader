@@ -46,8 +46,8 @@ input.f{font-size:22px;font-weight:bold;letter-spacing:.5px}input.act{border-col
   <div class="name" id="iname"></div>
   <video id="cam" playsinline muted style="display:none"></video>
   <canvas id="shot"></canvas>
-  <div class="row"><button class="pri" id="snap">📷 ถ่ายรูป</button><button id="pick">เลือกรูปจากเครื่อง</button><button id="retake" style="display:none">ถ่ายใหม่</button></div>
-  <input id="file" type="file" accept="image/*" hidden>
+  <div class="row"><button class="pri" id="native">📷 ถ่ายด้วยกล้องเครื่อง (ชัดกว่า)</button></div><div class="row"><button id="snap">ดูกล้องในหน้านี้</button><button id="pick">เลือกรูปจากเครื่อง</button><button id="retake" style="display:none">ถ่ายใหม่</button></div>
+  <input id="file" type="file" accept="image/*" hidden><input id="file2" type="file" accept="image/*" capture="environment" hidden>
   <div class="hint" id="camhint"></div>
   <div id="ocrst" class="hint"></div>
   <div class="chips" id="chips"></div>
@@ -160,15 +160,17 @@ let stream=null;
 async function startCam(){
   if(stream)return;
   if(!navigator.mediaDevices||!navigator.mediaDevices.getUserMedia){$('#camhint').textContent='เปิดกล้องในหน้านี้ไม่ได้ (ต้องเปิดผ่านลิงก์ https) ใช้ปุ่ม "เลือกรูปจากเครื่อง" แทน';return}
-  try{stream=await navigator.mediaDevices.getUserMedia({video:{facingMode:{ideal:'environment'},width:{ideal:1920}},audio:false});
-    const v=$('#cam');v.srcObject=stream;v.style.display='block';await v.play();$('#camhint').textContent='ถ่ายใกล้เฉพาะจุดที่มีตัวเลข ไม่เอียง กล่องปั๊มนูนใช้ไฟฉายส่องเอียง'}
+  try{stream=await navigator.mediaDevices.getUserMedia({video:{facingMode:{ideal:'environment'},width:{ideal:3840},height:{ideal:2160},advanced:[{focusMode:'continuous'}]},audio:false});
+    const v=$('#cam');try{const tr=stream.getVideoTracks()[0],cp=tr.getCapabilities?tr.getCapabilities():{};if(cp.focusMode&&cp.focusMode.includes('continuous'))await tr.applyConstraints({advanced:[{focusMode:'continuous'}]})}catch(_){}v.srcObject=stream;v.style.display='block';await v.play();$('#camhint').textContent='ถ่ายใกล้เฉพาะจุดที่มีตัวเลข ไม่เอียง แตะที่ตัวอักษรให้โฟกัสก่อนกดถ่าย กล่องปั๊มนูนใช้ไฟฉายส่องเอียง'}
   catch(e){$('#camhint').textContent='เปิดกล้องไม่ได้ ('+e.name+') อนุญาตกล้องให้เว็บนี้ หรือใช้ปุ่ม "เลือกรูปจากเครื่อง"'}
 }
 function clearShot(){const c=$('#shot');c.style.display='none';c.getContext('2d').clearRect(0,0,c.width,c.height);c.width=c.height=1;$('#chips').innerHTML='';$('#ocrst').textContent='';$('#retake').style.display='none';$('#snap').style.display='';if(stream)$('#cam').style.display='block'}
-function drawTo(src,w,h){const c=$('#shot'),max=1600,sc=Math.min(1,max/Math.max(w,h));c.width=Math.round(w*sc);c.height=Math.round(h*sc);c.getContext('2d').drawImage(src,0,0,c.width,c.height);c.style.display='block';$('#cam').style.display='none';$('#snap').style.display='none';$('#retake').style.display=''}
+function drawTo(src,w,h){const c=$('#shot'),max=3000,sc=Math.min(1,max/Math.max(w,h));c.width=Math.round(w*sc);c.height=Math.round(h*sc);c.getContext('2d').drawImage(src,0,0,c.width,c.height);c.style.display='block';$('#cam').style.display='none';$('#snap').style.display='none';$('#retake').style.display=''}
 $('#snap').onclick=async()=>{if(!stream){await startCam();return}const v=$('#cam');if(!v.videoWidth)return;drawTo(v,v.videoWidth,v.videoHeight);runOcr()};
 $('#retake').onclick=()=>clearShot();
 $('#pick').onclick=()=>$('#file').click();
+$('#native').onclick=()=>{if(stream){stream.getTracks().forEach(t=>t.stop());stream=null;$('#cam').style.display='none'}$('#file2').click()};
+$('#file2').onchange=async e=>{const f=e.target.files[0];e.target.value='';if(!f)return;const b=await createImageBitmap(f);drawTo(b,b.width,b.height);b.close&&b.close();runOcr()};
 $('#file').onchange=async e=>{const f=e.target.files[0];e.target.value='';if(!f)return;const b=await createImageBitmap(f);drawTo(b,b.width,b.height);b.close&&b.close();runOcr()};
 
 // ---------- OCR (ในเครื่อง) ----------
@@ -179,19 +181,31 @@ async function ocrWorker(){
   twLoading=(async()=>{if(!window.Tesseract)await loadScript('https://cdn.jsdelivr.net/npm/tesseract.js@5.1.1/dist/tesseract.min.js');
     const w=await Tesseract.createWorker('eng');await w.setParameters({tessedit_char_whitelist:'0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz/-.:',tessedit_pageseg_mode:'11'});tw=w;return w})();
   return twLoading}
-function prep(){ // ขาวดำ + เพิ่มคอนทราสต์ ช่วยตัวพิมพ์จุด
-  const c=$('#shot'),o=document.createElement('canvas');o.width=c.width;o.height=c.height;const g=o.getContext('2d');g.filter='grayscale(1) contrast(1.6)';g.drawImage(c,0,0);return o}
+function prep(inv){ // ขาวดำ + เพิ่มคอนทราสต์ ช่วยตัวพิมพ์จุด
+  const c=$('#shot'),o=document.createElement('canvas');o.width=c.width;o.height=c.height;const g=o.getContext('2d');g.filter=(inv?'grayscale(1) invert(1) contrast(1.8)':'grayscale(1) contrast(1.6)');g.drawImage(c,0,0);return o}
 async function runOcr(){
-  if(window.__stubOcr){showChips(window.__stubOcr());return}
+  if(window.__stubOcr){showChips(window.__stubOcr(),window.__stubText?window.__stubText():'');return}
   $('#ocrst').textContent='กำลังอ่านรูป… (ครั้งแรกโหลดตัวอ่านประมาณ 10–20 วินาที)';
-  try{const w=await ocrWorker();const r=await w.recognize(prep());
-    const toks=[...new Set((r.data.text||'').split(/[\s]+/).map(t=>t.replace(/^[^0-9A-Za-z]+|[^0-9A-Za-z]+$/g,'')).filter(t=>t.length>=2))];
-    showChips(toks)}
+  try{const w=await ocrWorker();let text='';
+    for(const inv of [false,true]){const r=await w.recognize(prep(inv));text+='\n'+(r.data.text||'')}
+    const toks=[...new Set(text.split(/[\s]+/).map(t=>t.replace(/^[^0-9A-Za-z]+|[^0-9A-Za-z]+$/g,'')).filter(t=>t.length>=2))];
+    showChips(toks,text)}
   catch(e){$('#ocrst').textContent='อ่านรูปไม่ได้ ('+e.message+') พิมพ์เองได้เลย'}
 }
-function showChips(toks){
-  $('#ocrst').textContent=toks.length?'แตะข้อความที่ถูก เพื่อใส่ในช่องที่เลือก (ตัวอ่านอาจผิด ตรวจเทียบรูปทุกครั้ง)':'อ่านข้อความไม่ได้ พิมพ์เองได้เลย';
+// หาวันที่/LOT จากข้อความที่อ่านได้ พร้อมเดาว่าเป็นช่องไหนจากคำนำหน้า (MFG/EXP/LOT)
+function findFields(text){
+  const out=[],t=text.replace(/[|]/g,' ');
+  const dre=/(?:(MFG|MFD|MFD\.|PROD|DOM|EXP|EXPD|BB|BBE|USE\s*BY)[\s.:;-]*)?(\d{1,2}[\/.\-]\d{1,2}[\/.\-]\d{2,4}|\d{1,2}[\/.\-]\d{4}|\d{6,8})/gi;
+  let m;while((m=dre.exec(t))){const kw=m[1],v=m[2];if(!kw&&/^\d+$/.test(v))continue;out.push({k:kw?(/^(MF|PR|DO)/i.test(kw)?'mfg':'exp'):'',v})}
+  const lre=/(?:LOT|L0T|BATCH|B\.?\s?NO)[\s.:;#-]*([A-Z0-9][A-Z0-9-]{2,})/gi;
+  while((m=lre.exec(t)))out.push({k:'lot',v:m[1]});
+  const seen=new Set(),rank={lot:0,mfg:1,exp:2,'':3};out.sort((x,y)=>rank[x.k]-rank[y.k]);return out.filter(o=>{const key=o.k+'|'+o.v;if(seen.has(key))return false;seen.add(key);return true})}
+function showChips(toks,text){
+  const fl=findFields(text||toks.join(' '));
+  $('#ocrst').textContent=(toks.length||fl.length)?'แตะข้อความที่ถูก เพื่อใส่ในช่อง (ตัวอ่านอาจผิด ตรวจเทียบรูปทุกครั้ง)':'อ่านข้อความไม่ได้ ลองถ่ายใกล้ขึ้นแล้วแตะที่ตัวอักษรให้กล้องโฟกัส หรือพิมพ์เองได้เลย';
   const el=$('#chips');el.innerHTML='';
+  const nm={lot:'LOT',mfg:'MFG',exp:'EXP'};
+  fl.forEach(o=>{const b=document.createElement('button');b.className='chip';b.style.background='#e6f4ea';b.textContent='⭐ '+(o.k?nm[o.k]+' ':'')+o.v;b.onclick=()=>{const k=o.k||target,f=$('#'+k);f.value=o.v;f.dispatchEvent(new Event('input'));target=k;markAct()};el.appendChild(b)});
   toks.slice(0,40).forEach(t=>{const b=document.createElement('button');b.className='chip';b.textContent=t;b.onclick=()=>{const f=$('#'+target);f.value=t;f.dispatchEvent(new Event('input'));const order=['lot','mfg','exp'];target=order[Math.min(2,order.indexOf(target)+1)];markAct()};el.appendChild(b)})}
 
 // ---------- ส่งออก ----------
@@ -208,7 +222,7 @@ $('#copy').onclick=async()=>{try{await navigator.clipboard.writeText($('#out').v
 $('#share').onclick=async()=>{if(navigator.share){try{await navigator.share({text:$('#out').value})}catch{}}else $('#copy').click()};
 $('#reset').onclick=()=>{if(confirm('ล้างรายการและข้อมูลที่ถ่ายทั้งหมด?')){S={items:[],cur:0};save();location.reload()}};
 $('#start').onclick=()=>{const l=parseList($('#list').value);if(!l.length){alert('ยังไม่มีรายการ');return}S={items:l,cur:0};save();begin()};
-function begin(){$('#setup').style.display='none';$('#work').style.display='';$('#foot').style.display='flex';markAct();show();startCam()}
+function begin(){$('#setup').style.display='none';$('#work').style.display='';$('#foot').style.display='flex';markAct();show()}
 if(S.items.length)begin();
 </script>
 </body></html>
