@@ -66,6 +66,7 @@ input.f{font-size:22px;font-weight:bold;letter-spacing:.5px}input.act{border-col
 <section id="menuBox" class="card" style="display:none">
  <b>เมนู</b>
  <div class="row"><button id="copy" class="ok">คัดลอกตาราง</button><button id="share">ส่ง (LINE ฯลฯ)</button></div>
+ <div class="hint">ถ้าไม่ได้กรอก MFG ระบบประมาณจากวันหมดอายุ ลบอายุยา (ปี): <input type="text" id="life" inputmode="numeric" style="width:60px;font-size:18px;padding:4px"> (ส่งออกเป็นความมั่นใจ "ต่ำ" ให้ตรวจ)</div>
  <textarea id="out" rows="8" readonly></textarea>
  <div class="row"><button id="back">กลับไปถ่าย</button><button id="reset" class="bad">ล้างทั้งหมดเริ่มบิลใหม่</button></div>
 </section>
@@ -77,6 +78,11 @@ const KEY='lotapp.v1';
 let S={items:[],cur:0};
 try{const t=localStorage.getItem(KEY);if(t)S=JSON.parse(t)}catch{}
 const save=()=>{try{localStorage.setItem(KEY,JSON.stringify(S))}catch{}};
+// เก็บรูปชั่วคราวในเครื่อง (IndexedDB) เพื่อให้ถ่ายก่อน อ่านทีหลังได้ ล้างเมื่อกด "ล้างทั้งหมด"
+const idb=()=>new Promise((ok,no)=>{try{const r=indexedDB.open('lotshots',1);r.onupgradeneeded=()=>r.result.createObjectStore('s');r.onsuccess=()=>ok(r.result);r.onerror=()=>no(r.error)}catch(e){no(e)}});
+const idbPut=async(k,v)=>{const d=await idb();return new Promise((ok,no)=>{const t=d.transaction('s','readwrite');t.objectStore('s').put(v,k);t.oncomplete=ok;t.onerror=()=>no(t.error)})};
+const idbGet=async k=>{const d=await idb();return new Promise((ok,no)=>{const r=d.transaction('s').objectStore('s').get(k);r.onsuccess=()=>ok(r.result);r.onerror=()=>no(r.error)})};
+const idbDel=async k=>{const d=await idb();return new Promise(ok=>{const t=d.transaction('s','readwrite');k===undefined?t.objectStore('s').clear():t.objectStore('s').delete(k);t.oncomplete=ok;t.onerror=ok})};
 
 // ---------- วันที่ ----------
 const pad=n=>String(n).padStart(2,'0');
@@ -84,7 +90,8 @@ function valid(y,m,d){const t=new Date(y,m-1,d);return t.getFullYear()===y&&t.ge
 function fullYear(y){if(y>=2400)return y-543;if(y<100)return 2000+y;return y}
 function iso(y,m,d){return y+'-'+pad(m)+'-'+pad(d)}
 // คืนรายการการตีความที่เป็นไปได้ [{iso,label}] ตัวแรก = เดาที่น่าจะใช่ที่สุด
-function dateCands(raw,kind){
+function dateCands(raw,kind){const r=dateCands0(raw,kind);if(r.length<2)return r;const t=new Date(),y0=t.getFullYear(),ok=v=>{const y=+v.slice(0,4);return kind==='exp'?(y>=y0-1&&y<=y0+15):(y>=y0-10&&v<=new Date(t.getTime()+30*864e5).toISOString().slice(0,10))};return r.map((o,i)=>({o,i,s:ok(o.iso)?0:1})).sort((a,b)=>a.s-b.s||a.i-b.i).map(x=>x.o)}
+function dateCands0(raw,kind){
   const s=String(raw||'').trim();if(!s)return[];
   const out=[],add=(y,m,d,l)=>{y=fullYear(y);if(valid(y,m,d)){const v=iso(y,m,d);if(!out.some(o=>o.iso===v))out.push({iso:v,label:l})}};
   let m;
@@ -116,7 +123,7 @@ function it(){return S.items[S.cur]}
 function renderItems(){
   const el=$('#items');el.innerHTML='';
   S.items.forEach((x,i)=>{const d=document.createElement('div');d.className=(i===S.cur?'cur ':'')+(x.done?'done':'');
-    d.innerHTML='<span>'+x.no+'. '+esc(x.name).slice(0,40)+'</span><span>'+(x.done?(x.unsure?'⚠':'✓'):'')+'</span>';
+    d.innerHTML='<span>'+x.no+'. '+esc(x.name).slice(0,40)+'</span><span>'+(x.done?(x.unsure?'⚠':'✓'):(x.shot?(x.reading?'📷…':'📷'):''))+'</span>';
     d.onclick=()=>{go(i)};el.appendChild(d)})}
 const esc=s=>String(s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
 function show(){
@@ -126,7 +133,7 @@ function show(){
   $('#pbar').style.width=(100*nd/S.items.length)+'%';
   $('#ptxt').textContent='รายการที่ '+(S.cur+1)+' จาก '+S.items.length+' · ทำแล้ว '+nd;
   $('#lot').value=x.lot;$('#mfg').value=x.mfg;$('#exp').value=x.exp;$('#unsure').checked=x.unsure;
-  isoLines();clearShot();renderItems();
+  isoLines();clearShot();renderItems();if(x.shot){restoreShot(x);showSug(x);if(x.reading&&!ocrQ.includes(x.no)&&!ocrBusy)enqueueOcr(x.no)}
 }
 function isoLines(){
   const x=it();
@@ -136,12 +143,14 @@ function isoLines(){
     else if(!c.length){el.textContent='อ่านวันที่ไม่ออก';el.className='iso w'}
     else{el.textContent='= '+c[i].iso+' ('+c[i].label+')'+(c.length>1?' · มีอีกแบบ กด ⇄':'');el.className='iso'+(c.length>1?' w':'')}
   }
+  const em=estMfg();if(!x.mfg&&em){$('#mfgiso').textContent='ว่าง → ส่งเป็น '+em+' (ประมาณ = วันหมดอายุ − '+(S.life||3)+' ปี)';$('#mfgiso').className='iso w'}
   const m=chosen('mfg'),e=chosen('exp');
   if(m&&e&&e<=m){$('#expiso').textContent+=' ⚠ วันหมดอายุไม่หลังวันผลิต';$('#expiso').className='iso w'}
   else if(e){const lim=new Date();lim.setMonth(lim.getMonth()+6);const today=new Date().toISOString().slice(0,10);
     if(e<today){$('#expiso').textContent+=' ⚠ หมดอายุแล้ว';$('#expiso').className='iso w'}
     else if(e<lim.toISOString().slice(0,10)){$('#expiso').textContent+=' ⚠ เหลือน้อยกว่า 6 เดือน';$('#expiso').className='iso w'}}
 }
+function estMfg(){const x=it(),e=chosen('exp');if(!e||dateCands(x.mfg,'mfg').length)return'';const d=new Date(e);d.setFullYear(d.getFullYear()-(S.life||3));return d.toISOString().slice(0,10)}
 function chosen(k){const x=it();const c=dateCands(x[k],k);if(!c.length)return'';return c[x[k==='mfg'?'mi':'ei']%c.length].iso}
 function commit(){const x=it();x.lot=$('#lot').value.trim().toUpperCase();x.mfg=$('#mfg').value.trim();x.exp=$('#exp').value.trim();x.unsure=$('#unsure').checked;save()}
 function go(i){commit();S.cur=Math.max(0,Math.min(S.items.length-1,i));save();show()}
@@ -149,6 +158,7 @@ function go(i){commit();S.cur=Math.max(0,Math.min(S.items.length-1,i));save();sh
   $('#'+k).addEventListener('input',()=>{const x=it();x[k]=$('#'+k).value;if(k!=='lot'){x[k==='mfg'?'mi':'ei']=0;isoLines()}});
   $('#'+k).addEventListener('focus',()=>{target=k;markAct()})});
 let target='lot';
+['mfg','exp'].forEach(k=>$('#'+k).addEventListener('blur',()=>{const v=$('#'+k).value.trim();if(/^\d{8}$/.test(v)){$('#'+k).value=v.slice(0,2)+'/'+v.slice(2,4)+'/'+v.slice(4);$('#'+k).dispatchEvent(new Event('input'))}}));
 function markAct(){['lot','mfg','exp'].forEach(k=>$('#'+k).classList.toggle('act',k===target))}
 $('#swap').onclick=()=>{const x=it();for(const k of['mfg','exp']){if(dateCands(x[k],k).length>1)x[k==='mfg'?'mi':'ei']++}isoLines()};
 $('#next').onclick=()=>{const x=it();commit();x.done=!!(x.lot||x.mfg||x.exp);save();if(S.cur<S.items.length-1){S.cur++;save();show()}else{showMenu()}};
@@ -164,14 +174,17 @@ async function startCam(){
     const v=$('#cam');try{const tr=stream.getVideoTracks()[0],cp=tr.getCapabilities?tr.getCapabilities():{};if(cp.focusMode&&cp.focusMode.includes('continuous'))await tr.applyConstraints({advanced:[{focusMode:'continuous'}]})}catch(_){}v.srcObject=stream;v.style.display='block';await v.play();$('#camhint').textContent='ถ่ายใกล้เฉพาะจุดที่มีตัวเลข ไม่เอียง แตะที่ตัวอักษรให้โฟกัสก่อนกดถ่าย กล่องปั๊มนูนใช้ไฟฉายส่องเอียง'}
   catch(e){$('#camhint').textContent='เปิดกล้องไม่ได้ ('+e.name+') อนุญาตกล้องให้เว็บนี้ หรือใช้ปุ่ม "เลือกรูปจากเครื่อง"'}
 }
+function afterShot(){const x=it();x.shot=true;x.reading=true;x.sug=null;save();showSug(x);
+  $('#shot').toBlob(async b=>{try{await idbPut(x.no,b)}catch{}enqueueOcr(x.no);renderItems()},'image/jpeg',0.85)}
+async function restoreShot(x){try{const b=await idbGet(x.no);if(!b||it()!==x)return;const bm=await createImageBitmap(b);drawTo(bm,bm.width,bm.height);bm.close&&bm.close()}catch{}}
 function clearShot(){const c=$('#shot');c.style.display='none';c.getContext('2d').clearRect(0,0,c.width,c.height);c.width=c.height=1;$('#chips').innerHTML='';$('#ocrst').textContent='';$('#retake').style.display='none';$('#snap').style.display='';if(stream)$('#cam').style.display='block'}
 function drawTo(src,w,h){const c=$('#shot'),max=3000,sc=Math.min(1,max/Math.max(w,h));c.width=Math.round(w*sc);c.height=Math.round(h*sc);c.getContext('2d').drawImage(src,0,0,c.width,c.height);c.style.display='block';$('#cam').style.display='none';$('#snap').style.display='none';$('#retake').style.display=''}
-$('#snap').onclick=async()=>{if(!stream){await startCam();return}const v=$('#cam');if(!v.videoWidth)return;drawTo(v,v.videoWidth,v.videoHeight);runOcr()};
-$('#retake').onclick=()=>clearShot();
+$('#snap').onclick=async()=>{if(!stream){await startCam();return}const v=$('#cam');if(!v.videoWidth)return;drawTo(v,v.videoWidth,v.videoHeight);afterShot()};
+$('#retake').onclick=()=>{const x=it();x.shot=false;x.sug=null;x.reading=false;save();idbDel(x.no);clearShot();renderItems()};
 $('#pick').onclick=()=>$('#file').click();
 $('#native').onclick=()=>{if(stream){stream.getTracks().forEach(t=>t.stop());stream=null;$('#cam').style.display='none'}$('#file2').click()};
-$('#file2').onchange=async e=>{const f=e.target.files[0];e.target.value='';if(!f)return;const b=await createImageBitmap(f);drawTo(b,b.width,b.height);b.close&&b.close();runOcr()};
-$('#file').onchange=async e=>{const f=e.target.files[0];e.target.value='';if(!f)return;const b=await createImageBitmap(f);drawTo(b,b.width,b.height);b.close&&b.close();runOcr()};
+$('#file2').onchange=async e=>{const f=e.target.files[0];e.target.value='';if(!f)return;const b=await createImageBitmap(f);drawTo(b,b.width,b.height);b.close&&b.close();afterShot()};
+$('#file').onchange=async e=>{const f=e.target.files[0];e.target.value='';if(!f)return;const b=await createImageBitmap(f);drawTo(b,b.width,b.height);b.close&&b.close();afterShot()};
 
 // ---------- OCR (ในเครื่อง) ----------
 let tw=null,twLoading=null;
@@ -182,17 +195,26 @@ async function ocrWorker(){
     const w=await Tesseract.createWorker('eng');await w.setParameters({tessedit_char_whitelist:'0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz/-.:',tessedit_pageseg_mode:'11'});tw=w;return w})();
   return twLoading}
 function otsu(c){const g=c.getContext('2d'),d=g.getImageData(0,0,c.width,c.height),h=new Array(256).fill(0);for(let i=0;i<d.data.length;i+=4)h[d.data[i]]++;const tot=c.width*c.height;let sum=0;for(let i=0;i<256;i++)sum+=i*h[i];let sb=0,wb=0,mx=0,th=128;for(let i=0;i<256;i++){wb+=h[i];if(!wb)continue;const wf=tot-wb;if(!wf)break;sb+=i*h[i];const mb=sb/wb,mf=(sum-sb)/wf,v=wb*wf*(mb-mf)*(mb-mf);if(v>mx){mx=v;th=i}}for(let i=0;i<d.data.length;i+=4){const v=d.data[i]>th?255:0;d.data[i]=d.data[i+1]=d.data[i+2]=v}g.putImageData(d,0,0);return c}
-function prep(inv){ // ขาวดำ + เพิ่มคอนทราสต์ ช่วยตัวพิมพ์จุด
-  const c=$('#shot'),o=document.createElement('canvas');o.width=c.width;o.height=c.height;const g=o.getContext('2d');g.filter=(inv?'grayscale(1) invert(1) contrast(1.8)':'grayscale(1) contrast(1.6)');g.drawImage(c,0,0);return o}
-async function runOcr(){
-  if(window.__stubOcr){showChips(window.__stubOcr(),window.__stubText?window.__stubText():'');return}
-  $('#ocrst').textContent='กำลังอ่านรูป… (ครั้งแรกโหลดตัวอ่านประมาณ 10–20 วินาที)';
-  try{const w=await ocrWorker();let text='';
-    for(const m of [0,1,2]){const cv=m===2?otsu(prep(false)):prep(m===1);const r=await w.recognize(cv);text+='\n'+(r.data.text||'')}
-    const toks=[...new Set(text.split(/[\s]+/).map(t=>t.replace(/^[^0-9A-Za-z]+|[^0-9A-Za-z]+$/g,'')).filter(t=>t.length>=2))];
-    showChips(toks,text)}
-  catch(e){$('#ocrst').textContent='อ่านรูปไม่ได้ ('+e.message+') พิมพ์เองได้เลย'}
-}
+function prep(inv,src){ // ขาวดำ + เพิ่มคอนทราสต์ ช่วยตัวพิมพ์จุด
+  const c=src||$('#shot'),o=document.createElement('canvas');o.width=c.width;o.height=c.height;const g=o.getContext('2d');g.filter=(inv?'grayscale(1) invert(1) contrast(1.8)':'grayscale(1) contrast(1.6)');g.drawImage(c,0,0);return o}
+// คิวอ่านรูปเบื้องหลัง: ถ่ายแล้วไปรายการต่อได้เลย ตัวอ่านทำทีละรูป
+let ocrQ=[],ocrBusy=false;
+function enqueueOcr(no){if(!ocrQ.includes(no))ocrQ.push(no);pump()}
+async function pump(){
+  if(ocrBusy)return;ocrBusy=true;
+  while(ocrQ.length){const no=ocrQ.shift(),x=S.items.find(i=>i.no===no);if(!x||!x.shot)continue;
+    try{
+      let toks,text;
+      if(window.__stubOcr){toks=window.__stubOcr();text=window.__stubText?window.__stubText():''}
+      else{const blob=await idbGet(no);if(!blob)continue;const bm=await createImageBitmap(blob),cv=document.createElement('canvas');cv.width=bm.width;cv.height=bm.height;cv.getContext('2d').drawImage(bm,0,0);bm.close&&bm.close();
+        const w=await ocrWorker();text='';
+        for(const m of [0,1,2]){const c2=m===2?otsu(prep(false,cv)):prep(m===1,cv);const r=await w.recognize(c2);text+='\n'+(r.data.text||'')}
+        toks=[...new Set(text.split(/[\s]+/).map(t=>t.replace(/^[^0-9A-Za-z]+|[^0-9A-Za-z]+$/g,'')).filter(t=>t.length>=2))]}
+      const fl=findFields(text||toks.join(' ')),have=new Set(fl.map(o=>o.v));
+      x.sug={fl,rel:rel0(toks).filter(t=>!have.has(t)).slice(0,8)};x.reading=false;save();
+    }catch(e){x.sug={fl:[],rel:[],err:e.message};x.reading=false;save()}
+    renderItems();if(it()&&it().no===no)showSug(x)}
+  ocrBusy=false}
 // หาวันที่/LOT จากข้อความที่อ่านได้ พร้อมเดาว่าเป็นช่องไหนจากคำนำหน้า (MFG/EXP/LOT)
 function findFields(text){
   const out=[],t=text.replace(/[|]/g,' ');
@@ -202,29 +224,32 @@ function findFields(text){
   while((m=lre.exec(t)))out.push({k:'lot',v:m[1]});
   const seen=new Set(),rank={lot:0,mfg:1,exp:2,'':3};out.sort((x,y)=>rank[x.k]-rank[y.k]);return out.filter(o=>{const key=o.k+'|'+o.v;if(seen.has(key))return false;seen.add(key);return true})}
 function rel0(toks){return toks.filter(t=>/\d/.test(t)&&t.length>=4&&t.length<=14&&/^[A-Za-z0-9\-\/.]+$/.test(t)&&!/^\d{1,3}$/.test(t))}
-function showChips(toks,text){
-  const fl=findFields(text||toks.join(' '));
-  $('#ocrst').textContent=(rel0(toks).length||fl.length)?'แตะข้อความที่ถูก เพื่อใส่ในช่อง (ตัวอ่านอาจผิด ตรวจเทียบรูปทุกครั้ง)':'อ่านเลข LOT/วันที่ไม่ได้ ลองถ่ายใกล้ขึ้นให้ตัวเลขเต็มภาพ ไม่เอียง แล้วถ่ายใหม่ หรือพิมพ์เองได้เลย';
+function showSug(x){
   const el=$('#chips');el.innerHTML='';
+  if(!x.shot){$('#ocrst').textContent='';return}
+  if(x.reading||!x.sug){$('#ocrst').textContent='กำลังอ่านรูปอยู่… ไปรายการต่อไปได้เลย ผลจะรออยู่ที่นี่ (ครั้งแรกโหลดตัวอ่านประมาณ 10–20 วินาที)';return}
+  const {fl,rel}=x.sug;
+  $('#ocrst').textContent=x.sug.err?'อ่านรูปไม่ได้ ('+x.sug.err+') พิมพ์เองได้เลย':(rel.length||fl.length)?'ตัวอ่านอาจผิด ตรวจเทียบรูปทุกครั้ง แตะเพื่อใส่ช่อง หรือกด "ใช้ค่าที่อ่านได้ทั้งหมด"':'อ่านเลข LOT/วันที่ไม่ได้ ถ่ายใหม่ให้ตัวเลขเต็มภาพ ไม่เอียง หรือพิมพ์เองได้เลย';
   const nm={lot:'LOT',mfg:'MFG',exp:'EXP'};
+  const pick=fl.reduce((a,o)=>{if(o.k&&!a[o.k])a[o.k]=o.v;return a},{});
+  if(Object.keys(pick).length){const b=document.createElement('button');b.className='chip';b.style.cssText='background:#1d7a3e;color:#fff;font-weight:bold';b.textContent='✅ ใช้ค่าที่อ่านได้ทั้งหมด';b.onclick=()=>{for(const k of['lot','mfg','exp'])if(pick[k]&&!$('#'+k).value){$('#'+k).value=pick[k];$('#'+k).dispatchEvent(new Event('input'))}$('#unsure').checked=true};el.appendChild(b)}
   fl.forEach(o=>{const b=document.createElement('button');b.className='chip';b.style.background='#e6f4ea';b.textContent='⭐ '+(o.k?nm[o.k]+' ':'')+o.v;b.onclick=()=>{const k=o.k||target,f=$('#'+k);f.value=o.v;f.dispatchEvent(new Event('input'));target=k;markAct()};el.appendChild(b)});
-  const have=new Set(fl.map(o=>o.v));
-  const rel=toks.filter(t=>!have.has(t)&&/\d/.test(t)&&t.length>=4&&t.length<=14&&/^[A-Za-z0-9\-\/.]+$/.test(t)&&!/^\d{1,3}$/.test(t)).slice(0,8);
   rel.forEach(t=>{const b=document.createElement('button');b.className='chip';b.textContent=t;b.onclick=()=>{const f=$('#'+target);f.value=t;f.dispatchEvent(new Event('input'));const order=['lot','mfg','exp'];target=order[Math.min(2,order.indexOf(target)+1)];markAct()};el.appendChild(b)})}
 
 // ---------- ส่งออก ----------
 function table(){
   return S.items.filter(x=>x.done||x.lot||x.mfg||x.exp).map(x=>{
     const m=dateCands(x.mfg,'mfg'),e=dateCands(x.exp,'exp');
-    const mi=m.length?m[x.mi%m.length].iso:'-',ei=e.length?e[x.ei%e.length].iso:'-';
+    let mi=m.length?m[x.mi%m.length].iso:'-';const ei=e.length?e[x.ei%e.length].iso:'-';let est=false;if(mi==='-'&&ei!=='-'&&!x.mfg){const d=new Date(ei);d.setFullYear(d.getFullYear()-(S.life||3));mi=d.toISOString().slice(0,10);est=true}
     const bad=(x.mfg&&!m.length)||(x.exp&&!e.length);
-    return [x.no,x.lot||'-',mi,ei,x.unsure||bad?'ต่ำ':'สูง'].join(' | ')}).join('\n')}
-function showMenu(){commit();$('#out').value=table();$('#menuBox').style.display='block';$('#work').style.display='none';$('#setup').style.display='none';$('#foot').style.display='none'}
+    return [x.no,x.lot||'-',mi,ei,x.unsure||bad||est?'ต่ำ':'สูง'].join(' | ')}).join('\n')}
+function showMenu(){commit();$('#life').value=S.life||3;$('#out').value=table();$('#menuBox').style.display='block';$('#work').style.display='none';$('#setup').style.display='none';$('#foot').style.display='none'}
 $('#menu').onclick=()=>{if($('#menuBox').style.display==='block')$('#back').click();else showMenu()};
+$('#life').addEventListener('input',()=>{const n=parseFloat($('#life').value);if(n>0&&n<=10){S.life=n;save();$('#out').value=table()}});
 $('#back').onclick=()=>{$('#menuBox').style.display='none';if(S.items.length){$('#work').style.display='';$('#foot').style.display='flex';show()}else $('#setup').style.display=''};
 $('#copy').onclick=async()=>{try{await navigator.clipboard.writeText($('#out').value);$('#copy').textContent='คัดลอกแล้ว ✓'}catch{$('#out').select();document.execCommand('copy');$('#copy').textContent='คัดลอกแล้ว ✓'}};
 $('#share').onclick=async()=>{if(navigator.share){try{await navigator.share({text:$('#out').value})}catch{}}else $('#copy').click()};
-$('#reset').onclick=()=>{if(confirm('ล้างรายการและข้อมูลที่ถ่ายทั้งหมด?')){S={items:[],cur:0};save();location.reload()}};
+$('#reset').onclick=()=>{if(confirm('ล้างรายการและข้อมูลที่ถ่ายทั้งหมด?')){S={items:[],cur:0};save();idbDel().then(()=>location.reload())}};
 $('#start').onclick=()=>{const l=parseList($('#list').value);if(!l.length){alert('ยังไม่มีรายการ');return}S={items:l,cur:0};save();begin()};
 function begin(){$('#setup').style.display='none';$('#work').style.display='';$('#foot').style.display='flex';markAct();show()}
 if(S.items.length)begin();
