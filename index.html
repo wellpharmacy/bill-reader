@@ -30,14 +30,14 @@ input.f{font-size:22px;font-weight:bold;letter-spacing:.5px}input.act{border-col
 .foot{position:fixed;left:0;right:0;bottom:0;background:#fff;border-top:1px solid var(--line);padding:8px 12px;display:flex;gap:8px;z-index:6}.foot button{flex:1}
 .tag{font-size:13px;padding:2px 8px;border-radius:10px;background:#fde7c4;color:var(--warn)}
 </style></head><body>
-<header><b>อ่าน LOT / MFG / EXP</b><button id="menu" style="padding:6px 12px;font-size:15px">เมนู</button></header>
+<header><b>อ่าน LOT / MFG / EXP</b> <small style="opacity:.7">v5.2</small><button id="menu" style="padding:6px 12px;font-size:15px">เมนู</button></header>
 <main>
 <section id="setup" class="card">
  <b>1. วางรายการสินค้าในบิล</b>
  <div class="hint">ในคอม หน้า "ช่วยรับสินค้า" กดปุ่ม "คัดลอกรายการไปแอปมือถือ" ส่งเข้ามือถือ (LINE ถึงตัวเอง) แล้ววางที่นี่ บรรทัดละ 1 รายการ: <code>ลำดับ | ชื่อสินค้า</code></div>
  <textarea id="list" rows="6" placeholder="1 | HIRUDOID CR.10G&#10;2 | SOLUFEN 400 10x10'S"></textarea>
  <div class="row"><button class="pri" id="start">เริ่มถ่ายทีละรายการ</button></div>
- <div class="hint">ข้อมูลเก็บในมือถือเครื่องนี้เท่านั้น แอปนี้ไม่เก็บรูปและไม่ส่งรูปไปไหน (แต่แอปกล้องของมือถืออาจเก็บรูปไว้ในแกลเลอรี ลบทิ้งได้) (ตัวอ่านทำงานในเครื่อง)</div>
+ <div class="hint">ข้อมูลเก็บในมือถือเครื่องนี้เท่านั้น แอปนี้ไม่ส่งรูปไปไหน เก็บรูปไว้ในเครื่องชั่วคราวระหว่างทำบิลนี้ และลบเมื่อกด "ล้างทั้งหมด" (แอปกล้องของมือถืออาจเก็บรูปไว้ในแกลเลอรีด้วย ลบทิ้งได้) (ตัวอ่านทำงานในเครื่อง)</div>
 </section>
 <section id="work" style="display:none">
  <div class="card">
@@ -199,16 +199,21 @@ function prep(inv,src){ // ขาวดำ + เพิ่มคอนทรา�
   const c=src||$('#shot'),o=document.createElement('canvas');o.width=c.width;o.height=c.height;const g=o.getContext('2d');g.filter=(inv?'grayscale(1) invert(1) contrast(1.8)':'grayscale(1) contrast(1.6)');g.drawImage(c,0,0);return o}
 // คิวอ่านรูปเบื้องหลัง: ถ่ายแล้วไปรายการต่อได้เลย ตัวอ่านทำทีละรูป
 let ocrQ=[],ocrBusy=false;
-function enqueueOcr(no){if(!ocrQ.includes(no))ocrQ.push(no);pump()}
+function enqueueOcr(no){if(!ocrQ.includes(no)){if(it()&&it().no===no)ocrQ.unshift(no);else ocrQ.push(no)}pump()}
 async function pump(){
   if(ocrBusy)return;ocrBusy=true;
   while(ocrQ.length){const no=ocrQ.shift(),x=S.items.find(i=>i.no===no);if(!x||!x.shot)continue;
     try{
       let toks,text;
       if(window.__stubOcr){toks=window.__stubOcr();text=window.__stubText?window.__stubText():''}
-      else{const blob=await idbGet(no);if(!blob)continue;const bm=await createImageBitmap(blob),cv=document.createElement('canvas');cv.width=bm.width;cv.height=bm.height;cv.getContext('2d').drawImage(bm,0,0);bm.close&&bm.close();
+      else{const blob=await idbGet(no);if(!blob)continue;const bm=await createImageBitmap(blob),cv=document.createElement('canvas'),sc=Math.min(1,2200/Math.max(bm.width,bm.height));cv.width=Math.round(bm.width*sc);cv.height=Math.round(bm.height*sc);cv.getContext('2d').drawImage(bm,0,0,cv.width,cv.height);bm.close&&bm.close();
         const w=await ocrWorker();text='';
-        for(const m of [0,1,2]){const c2=m===2?otsu(prep(false,cv)):prep(m===1,cv);const r=await w.recognize(c2);text+='\n'+(r.data.text||'')}
+        for(const m of [0,1,2]){x.stage='รอบที่ '+(m+1)+'/3';if(it()&&it().no===no&&x.reading)showSug(x);
+          const c2=m===2?otsu(prep(false,cv)):prep(m===1,cv);
+          const r=await Promise.race([w.recognize(c2),new Promise(res=>setTimeout(()=>res(null),90000))]);
+          if(!r){try{await w.terminate()}catch(_){}tw=null;twLoading=null;break} // รอบนี้ค้างเกิน 90 วินาที ใช้เท่าที่ได้
+          text+='\n'+(r.data.text||'');
+          const f0=findFields(text);if(['lot','mfg','exp'].every(k=>f0.some(o=>o.k===k&&!o.g)))break} // ได้ครบทั้ง 3 ช่องแล้ว ไม่ต้องอ่านรอบที่เหลือ
         toks=[...new Set(text.split(/[\s]+/).map(t=>t.replace(/^[^0-9A-Za-z]+|[^0-9A-Za-z]+$/g,'')).filter(t=>t.length>=2))]}
       const fl=findFields(text||toks.join(' ')),have=new Set(fl.map(o=>o.v));
       x.sug={fl,rel:rel0(toks).filter(t=>!have.has(t)).slice(0,8)};x.reading=false;save();
@@ -222,18 +227,28 @@ function findFields(text){
   let m;while((m=dre.exec(t))){const kw=m[1],v=m[2];if(!kw&&/^\d+$/.test(v))continue;out.push({k:kw?(/^(MF|PR|DO)/i.test(kw)?'mfg':'exp'):'',v})}
   const lre=/(?:LOT|L0T|BATCH|B\.?\s?NO)(?:\s*N[O0]\.?)?[\s.:;#-]*([A-Z0-9][A-Z0-9-]{2,})/gi;
   while((m=lre.exec(t)))out.push({k:'lot',v:m[1]});
+  // ไม่มีคำนำหน้า (เช่น กล่องพิมพ์เลขเรียงกันเฉยๆ): เดาจากตัวเลข 6/8 หลักที่เป็นวันที่ได้ และเลขที่เหลือเป็น LOT — ติดป้าย "คาดว่า" ให้ตรวจเอง
+  {const has=k=>out.some(o=>o.k===k),today=new Date(),y0=today.getFullYear(),lim=new Date(today.getTime()+30*864e5).toISOString().slice(0,10);
+   const toks=[...new Set((t.match(/(?<![0-9A-Za-z\/.-])[0-9A-Za-z]{5,10}(?![0-9A-Za-z\/.-])/g)||[]).filter(v=>/\d/.test(v)))];
+   const dts=toks.filter(v=>/^\d{6}$|^\d{8}$/.test(v)).map(v=>({v,c:dateCands(v,'mfg').concat(dateCands(v,'exp')).filter((o,i,A)=>A.findIndex(z=>z.iso===o.iso)===i)})).filter(d=>d.c.length),used=new Set(),yr=o=>+o.iso.slice(0,4);
+   if(!has('mfg')&&!has('exp')){let done=false;
+     for(const A of dts){if(done)break;for(const B of dts){if(A===B||done)continue;
+       const ca=A.c.find(o=>o.iso<=lim&&yr(o)>=y0-10);if(!ca)continue;
+       const cb=B.c.find(o=>yr(o)>=y0-1&&yr(o)<=y0+15&&(new Date(o.iso)-new Date(ca.iso))/864e5>=90&&(new Date(o.iso)-new Date(ca.iso))/864e5<=8*366);
+       if(cb){out.push({k:'mfg',v:A.v,g:1},{k:'exp',v:B.v,g:1});used.add(A.v);used.add(B.v);done=true}}}}
+   if(!has('lot')){const l=toks.find(v=>!used.has(v)&&!dts.some(d=>d.v===v&&used.has(v))&&/^[A-Za-z0-9]{5,10}$/.test(v)&&/\d/.test(v)&&!/^\d{1,2}[A-Za-z]\d{2,3}$/.test(v));if(l&&(out.some(o=>o.g)))out.push({k:'lot',v:l,g:1})}}
   const seen=new Set(),rank={lot:0,mfg:1,exp:2,'':3};out.sort((x,y)=>rank[x.k]-rank[y.k]);return out.filter(o=>{const key=o.k+'|'+o.v;if(seen.has(key))return false;seen.add(key);return true})}
 function rel0(toks){return toks.filter(t=>/\d/.test(t)&&t.length>=4&&t.length<=14&&/^[A-Za-z0-9\-\/.]+$/.test(t)&&!/^\d{1,3}$/.test(t))}
 function showSug(x){
   const el=$('#chips');el.innerHTML='';
   if(!x.shot){$('#ocrst').textContent='';return}
-  if(x.reading||!x.sug){$('#ocrst').textContent='กำลังอ่านรูปอยู่… ไปรายการต่อไปได้เลย ผลจะรออยู่ที่นี่ (ครั้งแรกโหลดตัวอ่านประมาณ 10–20 วินาที)';return}
+  if(x.reading||!x.sug){const qi=ocrQ.indexOf(x.no);$('#ocrst').textContent='กำลังอ่านรูปอยู่'+(x.stage&&qi<0?' ('+x.stage+')':qi>=0?' (รอคิวที่ '+(qi+1)+')':'')+'… ไปรายการต่อไปได้เลย ผลจะรออยู่ที่นี่ (ครั้งแรกโหลดตัวอ่านประมาณ 10–20 วินาที)';return}
   const {fl,rel}=x.sug;
   $('#ocrst').textContent=x.sug.err?'อ่านรูปไม่ได้ ('+x.sug.err+') พิมพ์เองได้เลย':(rel.length||fl.length)?'ตัวอ่านอาจผิด ตรวจเทียบรูปทุกครั้ง แตะเพื่อใส่ช่อง หรือกด "ใช้ค่าที่อ่านได้ทั้งหมด"':'อ่านเลข LOT/วันที่ไม่ได้ ถ่ายใหม่ให้ตัวเลขเต็มภาพ ไม่เอียง หรือพิมพ์เองได้เลย';
   const nm={lot:'LOT',mfg:'MFG',exp:'EXP'};
   const pick=fl.reduce((a,o)=>{if(o.k&&!a[o.k])a[o.k]=o.v;return a},{});
   if(Object.keys(pick).length){const b=document.createElement('button');b.className='chip';b.style.cssText='background:#1d7a3e;color:#fff;font-weight:bold';b.textContent='✅ ใช้ค่าที่อ่านได้ทั้งหมด';b.onclick=()=>{for(const k of['lot','mfg','exp'])if(pick[k]&&!$('#'+k).value){$('#'+k).value=pick[k];$('#'+k).dispatchEvent(new Event('input'))}$('#unsure').checked=true};el.appendChild(b)}
-  fl.forEach(o=>{const b=document.createElement('button');b.className='chip';b.style.background='#e6f4ea';b.textContent='⭐ '+(o.k?nm[o.k]+' ':'')+o.v;b.onclick=()=>{const k=o.k||target,f=$('#'+k);f.value=o.v;f.dispatchEvent(new Event('input'));target=k;markAct()};el.appendChild(b)});
+  fl.forEach(o=>{const b=document.createElement('button');b.className='chip';b.style.background='#e6f4ea';b.textContent=(o.g?'❓ คาดว่า ':'⭐ ')+(o.k?nm[o.k]+' ':'')+o.v;if(o.g)b.style.background='#fff3b0';b.onclick=()=>{const k=o.k||target,f=$('#'+k);f.value=o.v;f.dispatchEvent(new Event('input'));target=k;markAct()};el.appendChild(b)});
   rel.forEach(t=>{const b=document.createElement('button');b.className='chip';b.textContent=t;b.onclick=()=>{const f=$('#'+target);f.value=t;f.dispatchEvent(new Event('input'));const order=['lot','mfg','exp'];target=order[Math.min(2,order.indexOf(target)+1)];markAct()};el.appendChild(b)})}
 
 // ---------- ส่งออก ----------
